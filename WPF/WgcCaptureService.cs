@@ -10,14 +10,16 @@ namespace MultiPointAutoClicker;
 
 /// <summary>
 /// WGC capture selected through the native Windows picker.
-/// Frames are copied into owned bitmaps so OCR never holds a Direct3D frame.
+/// The Direct3D frame is copied to an owned SoftwareBitmap in the callback;
+/// expensive PNG encoding and WPF notification run on a worker thread.
 /// </summary>
 public sealed class WgcCaptureService : IDisposable
 {
     private readonly WindowsCaptureSession _session;
     private readonly object _sync = new();
     private Bitmap? _latestFrame;
-    private bool _disposed;
+    private int _processing;
+    private volatile bool _disposed;
 
     public event Action<byte[]>? FrameUpdated;
 
@@ -25,7 +27,8 @@ public sealed class WgcCaptureService : IDisposable
     {
         _session = new WindowsCaptureSession(owner, new WindowsCaptureSessionOptions
         {
-            MinFrameInterval = 100,
+            // Keep the UI responsive: capture at a modest rate suitable for OCR preview.
+            MinFrameInterval = 250,
             IsManual = false
         });
         _session.OnFrameArrived += OnFrameArrived;
@@ -47,47 +50,71 @@ public sealed class WgcCaptureService : IDisposable
 
     private void OnFrameArrived(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
     {
-        // The capture library disposes the Direct3D frame as soon as this callback returns.
-        // Wait for the copy to finish so no asynchronous continuation touches a disposed frame.
-        ProcessFrameAsync(frame, nextFrame).ConfigureAwait(false).GetAwaiter().GetResult();
-    }
+        if (_disposed || Interlocked.Exchange(ref _processing, 1) != 0)
+            return;
 
-    private async Task ProcessFrameAsync(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
-    {
+        SoftwareBitmap? ownedFrame = null;
         try
         {
-            using var softwareBitmap = await frame.ToSoftwareBitmapAsync().ConfigureAwait(false);
-            using var randomAccessStream = new InMemoryRandomAccessStream();
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, randomAccessStream).AsTask().ConfigureAwait(false);
-            encoder.SetSoftwareBitmap(softwareBitmap);
-            await encoder.FlushAsync().AsTask().ConfigureAwait(false);
-
-            using var managedStream = randomAccessStream.AsStream();
-            using var decoded = new Bitmap(managedStream);
-            using var owned = new Bitmap(decoded);
-
-            byte[] png;
-            using (var stream = new MemoryStream())
-            {
-                owned.Save(stream, ImageFormat.Png);
-                png = stream.ToArray();
-            }
-
-            lock (_sync)
-            {
-                _latestFrame?.Dispose();
-                _latestFrame = new Bitmap(owned);
-            }
-
-            FrameUpdated?.Invoke(png);
+            // This is the only operation allowed to touch the Direct3D frame.
+            // Finish the GPU-to-system-memory copy before the library disposes the frame.
+            ownedFrame = frame.ToSoftwareBitmapAsync().AsTask().GetAwaiter().GetResult();
         }
         catch
         {
-            // A transient frame conversion failure should not terminate the capture loop.
+            Interlocked.Exchange(ref _processing, 0);
+            return;
+        }
+
+        // Do not encode PNG or create System.Drawing bitmaps on the WPF/UI callback thread.
+        var captured = ownedFrame;
+        _ = Task.Run(() => ProcessOwnedFrame(captured));
+    }
+
+    private void ProcessOwnedFrame(SoftwareBitmap softwareBitmap)
+    {
+        try
+        {
+            if (_disposed) return;
+
+            using (softwareBitmap)
+            using (var randomAccessStream = new InMemoryRandomAccessStream())
+            {
+                var encoder = BitmapEncoder.CreateAsync(
+                    BitmapEncoder.PngEncoderId, randomAccessStream).AsTask().GetAwaiter().GetResult();
+                encoder.SetSoftwareBitmap(softwareBitmap);
+                encoder.FlushAsync().AsTask().GetAwaiter().GetResult();
+
+                using var managedStream = randomAccessStream.AsStream();
+                managedStream.Position = 0;
+                using var decoded = new Bitmap(managedStream);
+                using var owned = new Bitmap(decoded);
+
+                byte[] png;
+                using (var stream = new MemoryStream())
+                {
+                    owned.Save(stream, ImageFormat.Png);
+                    png = stream.ToArray();
+                }
+
+                lock (_sync)
+                {
+                    if (_disposed) return;
+                    _latestFrame?.Dispose();
+                    _latestFrame = new Bitmap(owned);
+                }
+
+                if (!_disposed)
+                    FrameUpdated?.Invoke(png);
+            }
+        }
+        catch
+        {
+            // Ignore a transient conversion/encoding error and keep the capture loop alive.
         }
         finally
         {
-            nextFrame();
+            Interlocked.Exchange(ref _processing, 0);
         }
     }
 
