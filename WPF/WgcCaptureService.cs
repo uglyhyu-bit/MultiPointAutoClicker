@@ -2,6 +2,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Windows;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using Lvhang.WindowsCapture;
 
 namespace MultiPointAutoClicker;
@@ -43,13 +45,19 @@ public sealed class WgcCaptureService : IDisposable
         }
     }
 
-    private void OnFrameArrived(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
+    private async void OnFrameArrived(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
     {
         try
         {
-            using var softwareBitmap = frame.ToSoftwareBitmapAsync().GetAwaiter().GetResult();
-            using var converted = softwareBitmap.ToBitmapAsync().GetAwaiter().GetResult();
-            using var owned = new Bitmap(converted);
+            using var softwareBitmap = await frame.ToSoftwareBitmapAsync();
+            using var randomAccessStream = new InMemoryRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, randomAccessStream);
+            encoder.SetSoftwareBitmap(softwareBitmap);
+            await encoder.FlushAsync();
+
+            using var managedStream = randomAccessStream.AsStream();
+            using var decoded = new Bitmap(managedStream);
+            using var owned = new Bitmap(decoded);
 
             byte[] png;
             using (var stream = new MemoryStream())
