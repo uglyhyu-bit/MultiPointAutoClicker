@@ -45,7 +45,14 @@ public sealed class WgcCaptureService : IDisposable
         }
     }
 
-    private async void OnFrameArrived(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
+    private void OnFrameArrived(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
+    {
+        // The capture library disposes the Direct3D frame as soon as this callback returns.
+        // Wait for the copy to finish so no asynchronous continuation touches a disposed frame.
+        ProcessFrameAsync(frame, nextFrame).GetAwaiter().GetResult();
+    }
+
+    private async Task ProcessFrameAsync(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
     {
         try
         {
