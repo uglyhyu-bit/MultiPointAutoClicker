@@ -19,7 +19,7 @@
                     <TextBlock Text="MULTIPOINT" FontSize="17" FontWeight="SemiBold"/>
                     <TextBlock Text="AUTOCLICKER" FontSize="10" Foreground="#777777" Margin="0,3,0,30"/>
                     <TextBlock Text="РАБОЧЕЕ ПРОСТРАНСТВО" FontSize="9" Foreground="#777777" Margin="0,0,0,12"/>
-                    <Button x:Name="PointsNavButton" Content="◉   Точки клика" Click="ShowPoints_Click"
+                    <Button x:Name="PointsNavButton" Content="◉   Точки клика" 
                             HorizontalContentAlignment="Left" Padding="10" FontSize="12" Margin="0,0,0,7"/>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom">
