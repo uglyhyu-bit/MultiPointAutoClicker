@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private readonly HwndSourceHook _hook;
     private CancellationTokenSource? _cancellation;
     private CancellationTokenSource? _ocrCancellation;
+    private WgcCaptureService? _wgcCapture;
     private bool _isRunning;
     private bool _ocrTriggered;
     private MathTask? _pendingMathTask;
@@ -95,6 +96,8 @@ public partial class MainWindow : Window
         {
             StopClicking();
             _ocrCancellation?.Cancel();
+            _wgcCapture?.Dispose();
+            _wgcCapture = null;
             _telegramPollingCancellation?.Cancel();
             var handle = new WindowInteropHelper(this).Handle;
             UnregisterHotKey(handle, HotkeyF6);
@@ -128,6 +131,46 @@ public partial class MainWindow : Window
     {
         MainContentPanel.Visibility = Visibility.Collapsed;
         DetectionPanel.Visibility = Visibility.Visible;
+    }
+
+    private void WgcSelect_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _wgcCapture?.Dispose();
+            _wgcCapture = new WgcCaptureService(this);
+            _wgcCapture.FrameUpdated += png =>
+            {
+                _ = Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    UpdateDetectionPreview(png, "Windows Graphics Capture");
+                    PreviewLiveLabel.Text = "● LIVE · WGC";
+                }));
+            };
+            _wgcCapture.StartSelection();
+            WgcSelectButton.IsEnabled = false;
+            WgcStopButton.IsEnabled = true;
+            DetectionOcrStatusText.Text = "Выбери игровое окно в системном окне Windows";
+            OcrStatusText.Text = "WGC · ожидается выбор окна или монитора";
+        }
+        catch (Exception ex)
+        {
+            _wgcCapture?.Dispose();
+            _wgcCapture = null;
+            WgcSelectButton.IsEnabled = true;
+            WgcStopButton.IsEnabled = false;
+            MessageBox.Show(this, ex.Message, "Windows Graphics Capture", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void WgcStop_Click(object sender, RoutedEventArgs e)
+    {
+        _wgcCapture?.Dispose();
+        _wgcCapture = null;
+        WgcSelectButton.IsEnabled = true;
+        WgcStopButton.IsEnabled = false;
+        PreviewLiveLabel.Text = "● LIVE · резервный захват";
+        DetectionOcrStatusText.Text = "WGC отключён · используется CopyFromScreen";
     }
 
     private void UpdateDetectionPreview(byte[] png, string recognizedText)
@@ -578,7 +621,7 @@ public partial class MainWindow : Window
             }, token, (png, text) =>
             {
                 _ = Dispatcher.BeginInvoke(new Action(() => UpdateDetectionPreview(png, text)));
-            }), token);
+            }, _wgcCapture), token);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
