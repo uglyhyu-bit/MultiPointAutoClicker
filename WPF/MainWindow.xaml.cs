@@ -53,15 +53,8 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] inputs, int size);
 
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X; public int Y; }
-    [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public InputUnion Union; }
-    [StructLayout(LayoutKind.Explicit)] private struct InputUnion { [FieldOffset(0)] public MouseInput Mouse; }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MouseInput { public int Dx, Dy; public uint MouseData, Flags, Time; public IntPtr ExtraInfo; }
-
-    private const uint InputMouse = 0, MouseLeftDown = 0x0002, MouseLeftUp = 0x0004;
 
     public MainWindow()
     {
@@ -189,10 +182,7 @@ public partial class MainWindow : Window
                         continue;
                     }
                     token.ThrowIfCancellationRequested();
-                    SetCursorPos(point.X, point.Y);
-                    SendMouse(MouseLeftDown);
-                    try { await Task.Delay(TimeSpan.FromSeconds(point.HoldSeconds), token); }
-                    finally { SendMouse(MouseLeftUp); }
+                    await AutomationEngine.ClickAsync(point.X, point.Y, point.HoldSeconds, token);
                     due[point.Id] = Stopwatch.GetTimestamp() + (long)(point.IntervalSeconds * Stopwatch.Frequency);
                 }
             }, token);
@@ -204,7 +194,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            SendMouse(MouseLeftUp);
+            AutomationEngine.ReleaseLeftMouse();
             _isRunning = false;
             StartButton.IsEnabled = true;
             StopButton.IsEnabled = false;
@@ -218,7 +208,7 @@ public partial class MainWindow : Window
     {
         if (!_isRunning) return;
         _cancellation?.Cancel();
-        SendMouse(MouseLeftUp);
+        AutomationEngine.ReleaseLeftMouse();
         SetStatus("Остановка…");
     }
 
@@ -354,11 +344,5 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { TelegramStatusText.Text = "Не удалось отправить: " + ex.Message; }
     }
-    private static void SendMouse(uint flags)
-    {
-        var input = new Input { Type = InputMouse, Union = new InputUnion { Mouse = new MouseInput { Flags = flags } } };
-        SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
-    }
-
     private void SetStatus(string message) => StatusText.Text = message;
 }
