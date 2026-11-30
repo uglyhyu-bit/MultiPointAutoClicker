@@ -24,7 +24,7 @@ public static class OcrService
         ["девятнадцать"] = 19, ["двадцать"] = 20
     };
 
-    public static async Task WatchForExampleAsync(Func<MathTask, Task> onDetected, CancellationToken token, Action<byte[], string>? onFrame = null)
+    public static async Task WatchForExampleAsync(Func<MathTask, Task> onDetected, CancellationToken token, Action<byte[], string>? onFrame = null, WgcCaptureService? wgcCapture = null)
     {
         var dataPath = Path.Combine(AppContext.BaseDirectory, "tessdata");
         if (!File.Exists(Path.Combine(dataPath, "rus.traineddata")) || !File.Exists(Path.Combine(dataPath, "eng.traineddata")))
@@ -37,7 +37,10 @@ public static class OcrService
         while (!token.IsCancellationRequested)
         {
             token.ThrowIfCancellationRequested();
-            using var capture = CaptureCenter();
+            using var wgcBitmap = wgcCapture?.GetLatestFrame();
+            using var capture = wgcBitmap is not null
+                ? new ScreenCapture(wgcBitmap, GetSystemMetrics(SmCxVirtualScreen), GetSystemMetrics(SmCyVirtualScreen))
+                : CaptureCenter();
             using var memory = new MemoryStream();
             capture.Bitmap.Save(memory, System.Drawing.Imaging.ImageFormat.Png);
             var screenshotPng = memory.ToArray();
