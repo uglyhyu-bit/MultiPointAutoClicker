@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     private string _telegramToken = string.Empty;
     private string _telegramChatId = string.Empty;
     private CancellationTokenSource? _telegramPollingCancellation;
+    private RecorderWindow? _recorderWindow;
     private long _telegramUpdateOffset;
     private static readonly string TelegramSettingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MultiPointAutoClicker", "telegram.json");
 
@@ -92,9 +93,24 @@ public partial class MainWindow : Window
         {
             case HotkeyF6: AddPoint(); break;
             case HotkeyF8: _ = StartClickingAsync(); break;
-            case HotkeyF9: StopClicking(); break;
+            case HotkeyF9: _recorderWindow?.HandleGlobalStopHotkey(); StopClicking(); break;
         }
         return IntPtr.Zero;
+    }
+
+    private void OpenRecorder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorderWindow is null || !_recorderWindow.IsLoaded)
+        {
+            _recorderWindow = new RecorderWindow { Owner = this };
+            _recorderWindow.Closed += (_, _) => _recorderWindow = null;
+            _recorderWindow.Show();
+        }
+        else
+        {
+            if (_recorderWindow.WindowState == WindowState.Minimized) _recorderWindow.WindowState = WindowState.Normal;
+            _recorderWindow.Activate();
+        }
     }
 
     private void AddPoint_Click(object sender, RoutedEventArgs e) => AddPoint();
