@@ -118,8 +118,7 @@ public static class TelegramService
             throw new InvalidOperationException(ReadError(doc.RootElement));
     }
 
-;
 
-    private static string ReadError(JsonElement root) =>
+    private static string ReadError/(JsonElement root) =>
         root.TryGetProperty("description", out var d) ? d.GetString() ?? "Ошибка Telegram." : "Не удалось связаться с Telegram.";
 }
