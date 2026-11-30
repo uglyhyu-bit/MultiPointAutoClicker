@@ -68,10 +68,14 @@ public partial class RecorderWindow : Window
         finally { AutomationEngine.ReleaseLeftMouse(); _playback?.Dispose(); _playback = null; PlayButton.IsEnabled = _actions.Count > 0; StopPlayButton.IsEnabled = false; }
     }
 
-    private void Stop_PlaybackPlaceholder() { }
+    public void HandleGlobalStopHotkey()
+    {
+        StopPlayback();
+        if (_recorder.IsRecording) StopRecord_Click(this, new RoutedEventArgs());
+    }
 
     private void StopPlay_Click(object sender, RoutedEventArgs e) => StopPlayback();
-    private void StopPlayback() => _playback?.Cancel();
+    public void StopPlayback() => _playback?.Cancel();
 
     private void RefreshRows()
     {
