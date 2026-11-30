@@ -1,4 +1,3 @@
-using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -108,61 +107,6 @@ public static class TelegramService
             throw new InvalidOperationException(ReadError(doc.RootElement));
     }
 
-    public static async Task SendPhotoAsync(string token, string chatId, string photoPath, string caption)
-    {
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(chatId), "chat_id");
-        form.Add(new StringContent(caption), "caption");
-        await using var stream = File.OpenRead(photoPath);
-        using var photo = new StreamContent(stream);
-        photo.Headers.ContentType = new MediaTypeHeaderValue(GetMimeType(photoPath));
-        form.Add(photo, "photo", Path.GetFileName(photoPath));
-        using var response = await Client.PostAsync("https://api.telegram.org/bot" + token + "/sendPhoto", form);
-        var json = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        if (!response.IsSuccessStatusCode || !doc.RootElement.GetProperty("ok").GetBoolean())
-            throw new InvalidOperationException(ReadError(doc.RootElement));
-    }
-
-    public static async Task SendScreenshotAsync(string token, string chatId, byte[] screenshotPng, string caption)
-    {
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(chatId), "chat_id");
-        form.Add(new StringContent(caption), "caption");
-        using var photo = new ByteArrayContent(screenshotPng);
-        photo.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        form.Add(photo, "photo", "game-detection.png");
-        using var response = await Client.PostAsync("https://api.telegram.org/bot" + token + "/sendPhoto", form);
-        var json = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        if (!response.IsSuccessStatusCode || !doc.RootElement.GetProperty("ok").GetBoolean())
-            throw new InvalidOperationException(ReadError(doc.RootElement));
-    }
-
-    public static async Task SendMathTaskAsync(string token, string chatId, byte[] screenshotPng, string caption, int[] options)
-    {
-        var keyboard = new
-        {
-            inline_keyboard = options.Select((value, index) => new[]
-            {
-                new { text = value.ToString(), callback_data = "answer:" + index }
-            }).ToArray()
-        };
-        var markup = JsonSerializer.Serialize(keyboard);
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(chatId), "chat_id");
-        form.Add(new StringContent(caption), "caption");
-        form.Add(new StringContent(markup), "reply_markup");
-        using var photo = new ByteArrayContent(screenshotPng);
-        photo.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        form.Add(photo, "photo", "game-detection.png");
-        using var response = await Client.PostAsync("https://api.telegram.org/bot" + token + "/sendPhoto", form);
-        var json = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        if (!response.IsSuccessStatusCode || !doc.RootElement.GetProperty("ok").GetBoolean())
-            throw new InvalidOperationException(ReadError(doc.RootElement));
-    }
-
     public static async Task AnswerCallbackQueryAsync(string token, string callbackQueryId, string message)
     {
         var payload = JsonSerializer.Serialize(new { callback_query_id = callbackQueryId, text = message, show_alert = false });
@@ -174,10 +118,7 @@ public static class TelegramService
             throw new InvalidOperationException(ReadError(doc.RootElement));
     }
 
-    private static string GetMimeType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".png" => "image/png", ".gif" => "image/gif", ".webp" => "image/webp", _ => "image/jpeg"
-    };
+;
 
     private static string ReadError(JsonElement root) =>
         root.TryGetProperty("description", out var d) ? d.GetString() ?? "Ошибка Telegram." : "Не удалось связаться с Telegram.";
