@@ -58,7 +58,7 @@ public sealed class WgcCaptureService : IDisposable
         {
             // This is the only operation allowed to touch the Direct3D frame.
             // Finish the GPU-to-system-memory copy before the library disposes the frame.
-            ownedFrame = frame.ToSoftwareBitmapAsync().AsTask().GetAwaiter().GetResult();
+            ownedFrame = frame.ToSoftwareBitmapAsync().GetAwaiter().GetResult();
         }
         catch
         {
