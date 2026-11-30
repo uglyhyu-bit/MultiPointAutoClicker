@@ -49,18 +49,18 @@ public sealed class WgcCaptureService : IDisposable
     {
         // The capture library disposes the Direct3D frame as soon as this callback returns.
         // Wait for the copy to finish so no asynchronous continuation touches a disposed frame.
-        ProcessFrameAsync(frame, nextFrame).GetAwaiter().GetResult();
+        ProcessFrameAsync(frame, nextFrame).ConfigureAwait(false).GetAwaiter().GetResult();
     }
 
     private async Task ProcessFrameAsync(Windows.Graphics.Capture.Direct3D11CaptureFrame frame, Action nextFrame)
     {
         try
         {
-            using var softwareBitmap = await frame.ToSoftwareBitmapAsync();
+            using var softwareBitmap = await frame.ToSoftwareBitmapAsync().ConfigureAwait(false);
             using var randomAccessStream = new InMemoryRandomAccessStream();
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, randomAccessStream);
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, randomAccessStream).AsTask().ConfigureAwait(false);
             encoder.SetSoftwareBitmap(softwareBitmap);
-            await encoder.FlushAsync();
+            await encoder.FlushAsync().AsTask().ConfigureAwait(false);
 
             using var managedStream = randomAccessStream.AsStream();
             using var decoded = new Bitmap(managedStream);
