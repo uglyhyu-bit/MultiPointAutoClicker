@@ -9,7 +9,7 @@ public sealed class RecorderService : IDisposable
 {
     private const int WhKeyboardLl = 13;
     private const int WhMouseLl = 14;
-    private const int WmKeyDown = 0x0100, WmSysKeyDown = 0x0104;
+    private const int WmKeyDown = 0x0100, WmSysKeyDown = 0x0104, WmKeyUp = 0x0101, WmSysKeyUp = 0x0105;
     private const int WmLButtonDown = 0x0201, WmLButtonUp = 0x0202;
     private const int LlkhfInjected = 0x10, LlkhfLowerIlInjected = 0x02;
     private const int LlmhfInjected = 0x01, LlmhfLowerIlInjected = 0x02;
@@ -108,12 +108,17 @@ public sealed class RecorderService : IDisposable
         if (code >= 0 && IsRecording)
         {
             var data = Marshal.PtrToStructure<KeyboardData>(lParam);
-            if ((data.Flags & (LlkhfInjected | LlkhfLowerIlInjected)) == 0 &&
-                (wParam.ToInt32() == WmKeyDown || wParam.ToInt32() == WmSysKeyDown) &&
-                _pressedKeys.Add(data.VkCode) && data.VkCode <= ushort.MaxValue)
+            if ((data.Flags & (LlkhfInjected | LlkhfLowerIlInjected)) == 0)
             {
-                AddDelay();
-                _actions.Add(new AutomationAction { Type = AutomationActionType.KeyPress, VirtualKey = (ushort)data.VkCode });
+                var message = wParam.ToInt32();
+                if (message == WmKeyUp || message == WmSysKeyUp)
+                    _pressedKeys.Remove(data.VkCode);
+                else if ((message == WmKeyDown || message == WmSysKeyDown) &&
+                         _pressedKeys.Add(data.VkCode) && data.VkCode <= ushort.MaxValue)
+                {
+                    AddDelay();
+                    _actions.Add(new AutomationAction { Type = AutomationActionType.KeyPress, VirtualKey = (ushort)data.VkCode });
+                }
             }
         }
         return CallNextHookEx(_keyboardHook, code, wParam, lParam);
