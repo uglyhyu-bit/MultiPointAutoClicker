@@ -9,9 +9,6 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Collections.Generic;
-using Microsoft.Win32;
 
 namespace MultiPointAutoClicker;
 
@@ -42,28 +39,18 @@ public partial class MainWindow : Window
     private const uint ModNoRepeat = 0x4000;
     private readonly HwndSourceHook _hook;
     private CancellationTokenSource? _cancellation;
-    private CancellationTokenSource? _ocrCancellation;
-    private WgcCaptureService? _wgcCapture;
     private bool _isRunning;
-    private bool _ocrTriggered;
-    private MathTask? _pendingMathTask;
-    private bool _resumeClickerAfterAnswer;
-    private int _lastSelectedAnswer;
     private int _nextId = 1;
     private string _telegramToken = string.Empty;
     private string _telegramChatId = string.Empty;
-    private string _alertImagePath = string.Empty;
     private CancellationTokenSource? _telegramPollingCancellation;
     private long _telegramUpdateOffset;
-    private int _detectionCount;
-    private readonly Queue<string> _detectionHistory = new();
     private static readonly string TelegramSettingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MultiPointAutoClicker", "telegram.json");
 
     public ObservableCollection<ClickPoint> Points { get; } = new();
 
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] inputs, int size);
@@ -95,9 +82,6 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             StopClicking();
-            _ocrCancellation?.Cancel();
-            _wgcCapture?.Dispose();
-            _wgcCapture = null;
             _telegramPollingCancellation?.Cancel();
             var handle = new WindowInteropHelper(this).Handle;
             UnregisterHotKey(handle, HotkeyF6);
@@ -105,7 +89,6 @@ public partial class MainWindow : Window
             UnregisterHotKey(handle, HotkeyF9);
             HwndSource.FromHwnd(handle)?.RemoveHook(_hook);
         };
-        Closed += (_, _) => { GamePreviewImage.Source = null; };
     }
 
     private IntPtr WindowHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -119,93 +102,6 @@ public partial class MainWindow : Window
             case HotkeyF9: StopClicking(); break;
         }
         return IntPtr.Zero;
-    }
-
-    private void ShowPoints_Click(object sender, RoutedEventArgs e)
-    {
-        MainContentPanel.Visibility = Visibility.Visible;
-        DetectionPanel.Visibility = Visibility.Collapsed;
-    }
-
-    private void ShowDetection_Click(object sender, RoutedEventArgs e)
-    {
-        MainContentPanel.Visibility = Visibility.Collapsed;
-        DetectionPanel.Visibility = Visibility.Visible;
-    }
-
-    private void WgcSelect_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            _wgcCapture?.Dispose();
-            _wgcCapture = new WgcCaptureService(this);
-            _wgcCapture.FrameUpdated += png =>
-            {
-                _ = Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    UpdateDetectionPreview(png, "Windows Graphics Capture");
-                    PreviewLiveLabel.Text = "● LIVE · WGC";
-                }));
-            };
-            _wgcCapture.StartSelection();
-            WgcSelectButton.IsEnabled = false;
-            WgcStopButton.IsEnabled = true;
-            DetectionOcrStatusText.Text = "Выбери игровое окно в системном окне Windows";
-            OcrStatusText.Text = "WGC · ожидается выбор окна или монитора";
-        }
-        catch (Exception ex)
-        {
-            _wgcCapture?.Dispose();
-            _wgcCapture = null;
-            WgcSelectButton.IsEnabled = true;
-            WgcStopButton.IsEnabled = false;
-            MessageBox.Show(this, ex.Message, "Windows Graphics Capture", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    private void WgcStop_Click(object sender, RoutedEventArgs e)
-    {
-        _wgcCapture?.Dispose();
-        _wgcCapture = null;
-        WgcSelectButton.IsEnabled = true;
-        WgcStopButton.IsEnabled = false;
-        PreviewLiveLabel.Text = "● LIVE · резервный захват";
-        DetectionOcrStatusText.Text = "WGC отключён · используется CopyFromScreen";
-    }
-
-    private void UpdateDetectionPreview(byte[] png, string recognizedText)
-    {
-        try
-        {
-            using var stream = new MemoryStream(png);
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelWidth = 1000;
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
-            bitmap.Freeze();
-            GamePreviewImage.Source = bitmap;
-            PreviewLiveLabel.Text = "● LIVE · область OCR";
-            PreviewLiveLabel.Foreground = new SolidColorBrush(Color.FromRgb(170, 210, 170));
-            DetectionOcrStatusText.Text = _ocrCancellation is null ? "Остановлено" : "Сканирование · каждые 0,7 сек.";
-        }
-        catch
-        {
-            PreviewLiveLabel.Text = "Кадр не удалось показать";
-        }
-    }
-
-    private void RegisterDetection(MathTask task)
-    {
-        _detectionCount++;
-        DetectionCountText.Text = _detectionCount.ToString();
-        var entry = $"{DateTime.Now:HH:mm:ss}  ·  найдено «Ответить»" +
-                    (task.Options.Length > 0 ? $"  ·  {task.Expression}" : "  ·  варианты не распознаны");
-        _detectionHistory.Enqueue(entry);
-        while (_detectionHistory.Count > 30) _detectionHistory.Dequeue();
-        DetectionLogList.Items.Clear();
-        foreach (var item in _detectionHistory.Reverse()) DetectionLogList.Items.Add(item);
     }
 
     private void AddPoint_Click(object sender, RoutedEventArgs e) => AddPoint();
@@ -314,7 +210,7 @@ public partial class MainWindow : Window
             StopButton.IsEnabled = false;
             StatusDot.Fill = new SolidColorBrush(Color.FromRgb(119, 119, 119));
             StatusLabel.Text = "ОСТАНОВЛЕН";
-            StatusText.Text = _ocrTriggered ? "Обнаружено задание — автокликер остановлен." : "Автокликер остановлен.";
+            StatusText.Text = "Автокликер остановлен.";
         }
     }
 
@@ -334,7 +230,6 @@ public partial class MainWindow : Window
             using var doc = JsonDocument.Parse(File.ReadAllText(TelegramSettingsPath));
             var root = doc.RootElement;
             _telegramChatId = root.TryGetProperty("chatId", out var chat) ? chat.GetString() ?? "" : "";
-            _alertImagePath = root.TryGetProperty("alertImagePath", out var image) ? image.GetString() ?? "" : "";
             var encrypted = root.TryGetProperty("token", out var token) ? token.GetString() : null;
             if (!string.IsNullOrWhiteSpace(encrypted))
             {
@@ -343,7 +238,6 @@ public partial class MainWindow : Window
                 TelegramTokenBox.Password = _telegramToken;
             }
             TelegramChatIdBox.Text = _telegramChatId;
-            UpdateAlertImagePreview();
             TelegramStatusText.Text = string.IsNullOrWhiteSpace(_telegramToken) ? "Не подключён · введи токен бота" : "Настройки загружены · токен защищён Windows";
         }
         catch { TelegramStatusText.Text = "Не удалось прочитать настройки · введи токен заново"; }
@@ -356,50 +250,10 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_telegramToken)) throw new InvalidOperationException("Сначала введи токен Telegram-бота.");
         Directory.CreateDirectory(Path.GetDirectoryName(TelegramSettingsPath)!);
         var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(_telegramToken), null, DataProtectionScope.CurrentUser);
-        File.WriteAllText(TelegramSettingsPath, JsonSerializer.Serialize(new { token = Convert.ToBase64String(data), chatId = _telegramChatId, alertImagePath = _alertImagePath }));
+        File.WriteAllText(TelegramSettingsPath, JsonSerializer.Serialize(new { token = Convert.ToBase64String(data), chatId = _telegramChatId }));
         StartTelegramPolling();
         TelegramStatusText.Text = "Настройки сохранены локально и защищены Windows.";
     }
-    private void ChooseAlertImage_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "Выбери картинку для уведомления",
-            Filter = "Изображения|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Все файлы|*.*"
-        };
-        if (dialog.ShowDialog(this) != true) return;
-        _alertImagePath = dialog.FileName;
-        UpdateAlertImagePreview();
-        try { SaveTelegramSettings(); TelegramStatusText.Text = "Картинка выбрана и путь сохранён."; }
-        catch (Exception ex) { TelegramStatusText.Text = "Картинка выбрана, но настройки не сохранены: " + ex.Message; }
-    }
-
-    private void UpdateAlertImagePreview()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(_alertImagePath) || !File.Exists(_alertImagePath))
-            {
-                AlertImagePreview.Source = null;
-                AlertImageName.Text = "Картинка не выбрана";
-                return;
-            }
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.UriSource = new Uri(_alertImagePath);
-            bitmap.DecodePixelWidth = 180;
-            bitmap.EndInit();
-            AlertImagePreview.Source = bitmap;
-            AlertImageName.Text = Path.GetFileName(_alertImagePath);
-        }
-        catch
-        {
-            AlertImagePreview.Source = null;
-            AlertImageName.Text = "Не удалось открыть изображение";
-        }
-    }
-
     private void StartTelegramPolling()
     {
         _telegramPollingCancellation?.Cancel();
@@ -438,46 +292,14 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(update.CallbackQueryId))
         {
-            if (update.CallbackData is not null && update.CallbackData.StartsWith("answer:", StringComparison.Ordinal) &&
-                int.TryParse(update.CallbackData["answer:".Length..], out var selectedIndex))
-            {
-                var clickTask = await Dispatcher.InvokeAsync(() =>
-                {
-                    if (_pendingMathTask is null || selectedIndex < 0 || selectedIndex >= _pendingMathTask.Options.Length)
-                        return Task.FromResult(false);
-                    var pending = _pendingMathTask;
-                    _pendingMathTask = null;
-                    return ClickMathAnswerAsync(pending, selectedIndex);
-                });
-                var clicked = await clickTask;
-                await TelegramService.AnswerCallbackQueryAsync(_telegramToken, update.CallbackQueryId,
-                    clicked ? "Выбор принят. Отправляю ответ в игру." : "Задание уже не ожидает выбора.");
-                await TelegramService.SendMessageAsync(_telegramToken, _telegramChatId,
-                    clicked ? $"Выбран вариант: {await Dispatcher.InvokeAsync(() => _lastSelectedAnswer.ToString())}. Нажимаю «Ответить»." : "Сейчас нет ожидающего задания.");
-            }
-            else
-            {
-                await TelegramService.AnswerCallbackQueryAsync(_telegramToken, update.CallbackQueryId, "Неизвестная команда.");
-            }
+            await TelegramService.AnswerCallbackQueryAsync(_telegramToken, update.CallbackQueryId, "Доступны только команды запуска, остановки и статуса.");
             return;
         }
 
         var command = update.Text;
         if (string.IsNullOrWhiteSpace(command)) return;
         var normalized = command.Trim().ToLowerInvariant();
-        if (normalized is "да" or "подтверждаю" or "подтвердить ответ" or "ответить")
-        {
-            await TelegramService.SendMessageAsync(_telegramToken, _telegramChatId,
-                _pendingMathTask is null
-                    ? "Сейчас нет ожидающего задания."
-                    : "Выбери конкретный вариант ответа кнопкой под изображением примера.");
-        }
-        else if (normalized is "нет" or "отмена" or "отменить")
-        {
-            var cancelled = await Dispatcher.InvokeAsync(() => { var hadTask = _pendingMathTask is not null; _pendingMathTask = null; _resumeClickerAfterAnswer = false; return hadTask; });
-            await TelegramService.SendMessageAsync(_telegramToken, _telegramChatId, cancelled ? "Ответ отменён. Ничего не нажимал." : "Нет задания для отмены.");
-        }
-        else if (normalized is "▶ запустить" or "/start_clicker" or "запустить")
+        if (normalized is "▶ запустить" or "/start_clicker" or "запустить")
         {
             var canStart = await Dispatcher.InvokeAsync(() =>
             {
@@ -525,132 +347,13 @@ public partial class MainWindow : Window
             SaveTelegramSettings();
             if (string.IsNullOrWhiteSpace(_telegramChatId)) throw new InvalidOperationException("Сначала нажми «Получить Chat ID».");
             TelegramStatusText.Text = "Отправляем тест…";
-            await TelegramService.SendMessageAsync(_telegramToken, _telegramChatId, "MultiPoint AutoClicker подключён! OCR отслеживает слово «Ответить» и отправляет обнаружение в Telegram для выбора варианта.");
+            await TelegramService.SendMessageAsync(_telegramToken, _telegramChatId, "MultiPoint AutoClicker подключён! Доступны команды запуска, остановки и проверки статуса.");
             await TelegramService.SendControlPanelAsync(_telegramToken, _telegramChatId);
             StartTelegramPolling();
             TelegramStatusText.Text = "Тест и пульт управления отправлены · проверь Telegram на телефоне.";
         }
         catch (Exception ex) { TelegramStatusText.Text = "Не удалось отправить: " + ex.Message; }
     }
-    private async Task SendTelegramMathTaskAsync(MathTask task)
-    {
-        if (string.IsNullOrWhiteSpace(_telegramToken) || string.IsNullOrWhiteSpace(_telegramChatId))
-        {
-            await Dispatcher.InvokeAsync(() => TelegramStatusText.Text = "Задание распознано, но Telegram ещё не настроен.");
-            return;
-        }
-        try
-        {
-            if (task.Options.Length == 0)
-            {
-                await TelegramService.SendScreenshotAsync(_telegramToken, _telegramChatId, task.ScreenshotPng,
-                    "⏸ OCR обнаружил слово «Ответить» и остановил автокликер, но не смог надёжно распознать варианты ответа. Проверь экран игры.");
-                await Dispatcher.InvokeAsync(() => TelegramStatusText.Text = "Слово «Ответить» найдено · варианты не распознаны.");
-                return;
-            }
-
-            var options = string.Join("  |  ", task.Options);
-            var message = "⏸ Обнаружено слово «Ответить» — автокликер остановлен\n\n" + task.Expression + "\n" +
-                $"Варианты: {options}\n\n" +
-                "Выбери один из вариантов кнопкой ниже. Программа нажмёт выбранный вариант и кнопку «Ответить».";
-            await TelegramService.SendMathTaskAsync(_telegramToken, _telegramChatId, task.ScreenshotPng, message, task.Options);
-            await Dispatcher.InvokeAsync(() => TelegramStatusText.Text = "Пример и варианты отправлены · ожидается твой выбор в Telegram.");
-        }
-        catch (Exception ex) { await Dispatcher.InvokeAsync(() => TelegramStatusText.Text = "Ошибка Telegram: " + ex.Message); }
-    }
-
-    private async Task<bool> ClickMathAnswerAsync(MathTask task, int selectedIndex)
-    {
-        if (selectedIndex < 0 || selectedIndex >= task.Options.Length) return false;
-        _lastSelectedAnswer = task.Options[selectedIndex];
-        var screenLeft = GetSystemMetrics(76);
-        var screenTop = GetSystemMetrics(77);
-        var scale = task.ScreenHeight / 800.0;
-        var rowOffsets = new[] { -61.0, -27.0, 6.0, 39.0, 72.0 };
-        if (selectedIndex >= rowOffsets.Length) return false;
-        var centerX = screenLeft + task.ScreenWidth / 2;
-        var answerY = screenTop + task.ScreenHeight / 2 + (int)Math.Round(rowOffsets[selectedIndex] * scale);
-        var buttonY = screenTop + task.ScreenHeight / 2 + (int)Math.Round(114.0 * scale);
-        SetCursorPos(centerX, answerY);
-        SendMouse(MouseLeftDown);
-        SendMouse(MouseLeftUp);
-        await Task.Delay(180);
-        SetCursorPos(centerX, buttonY);
-        SendMouse(MouseLeftDown);
-        SendMouse(MouseLeftUp);
-        OcrStatusText.Text = $"Выбран вариант {task.Options[selectedIndex]} · нажата кнопка «Ответить»";
-        if (_resumeClickerAfterAnswer)
-        {
-            _resumeClickerAfterAnswer = false;
-            await Task.Delay(500);
-            await StartClickingAsync();
-        }
-        return true;
-    }
-
-    private async void OcrStart_Click(object sender, RoutedEventArgs e)
-    {
-        if (_ocrCancellation is not null) return;
-        _ocrTriggered = false;
-        _pendingMathTask = null;
-        _ocrCancellation = new CancellationTokenSource();
-        OcrStartButton.IsEnabled = false;
-        OcrStopButton.IsEnabled = true;
-        OcrStatusText.Text = "Активно · поиск слова «Ответить» на экране игры";
-        DetectionOcrStatusText.Text = "Сканирование · каждые 0,7 сек.";
-        PreviewLiveLabel.Text = "● LIVE · область OCR";
-        var token = _ocrCancellation.Token;
-        try
-        {
-            await Task.Run(() => OcrService.WatchForExampleAsync(async task =>
-            {
-                var accepted = await Dispatcher.InvokeAsync(() =>
-                {
-                    if (_pendingMathTask is not null) return false;
-                    _ocrTriggered = true;
-                    _pendingMathTask = task;
-                    _resumeClickerAfterAnswer = _isRunning;
-                    StopClicking();
-                    RegisterDetection(task);
-                    OcrStatusText.Text = task.Options.Length > 0
-                        ? $"Найдено слово «Ответить» · {task.Expression} · ожидается Telegram"
-                        : "Найдено слово «Ответить» · варианты ответа не распознаны";
-                    return true;
-                });
-                if (accepted) await SendTelegramMathTaskAsync(task);
-            }, token, (png, text) =>
-            {
-                _ = Dispatcher.BeginInvoke(new Action(() => UpdateDetectionPreview(png, text)));
-            }, _wgcCapture), token);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            await Dispatcher.InvokeAsync(() =>
-            {
-                OcrStatusText.Text = "Ошибка OCR: " + ex.Message;
-                DetectionOcrStatusText.Text = "Ошибка";
-                MessageBox.Show(this, ex.Message, "Ошибка распознавания", MessageBoxButton.OK, MessageBoxImage.Error);
-            });
-        }
-        finally
-        {
-            _ocrCancellation?.Dispose();
-            _ocrCancellation = null;
-            OcrStartButton.IsEnabled = true;
-            OcrStopButton.IsEnabled = false;
-            DetectionOcrStatusText.Text = "Остановлено";
-            PreviewLiveLabel.Text = "● LIVE · пауза";
-            if (!_ocrTriggered) OcrStatusText.Text = "Остановлено · поиск слова «Ответить»";
-        }
-    }
-
-    private void OcrStop_Click(object sender, RoutedEventArgs e)
-    {
-        _ocrCancellation?.Cancel();
-        OcrStatusText.Text = "Останавливаем распознавание…";
-    }
-
     private static void SendMouse(uint flags)
     {
         var input = new Input { Type = InputMouse, Union = new InputUnion { Mouse = new MouseInput { Flags = flags } } };
